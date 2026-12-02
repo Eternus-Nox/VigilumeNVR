@@ -61,15 +61,14 @@ STATIC_CAPABILITIES: dict[str, dict[str, bool]] = {
         "speaker": True, "doorbell": False, "ai_on_camera": False,
         "backchannel": True, "ptz": True, "night_vision": True,
     },
-    # IP4M-1041B: the 4 MP sibling of the IP3M-941B PTZ dome — identical
-    # capability set (pan/tilt PTZ + presets, IR, mic/speaker with the RTSP
-    # G.711A two-way backchannel, no AI/white-light/siren/doorbell). Added as a
-    # clone per the operator's "just like the 941 variant"; retune only if the
-    # real unit diverges (e.g. talk gain, see backchannel.TALK_GAIN_BY_MODEL).
+    # IP4M-1041B: the 4 MP sibling of the IP3M-941B PTZ dome — pan/tilt PTZ +
+    # presets, IR and a microphone (live audio), no AI/white-light/siren/
+    # doorbell. Two-way talk is OFF at the operator's request (see
+    # NO_TALK_MODELS), so no speaker and no backchannel here.
     "IP4M-1041B": {
         "ir": True, "white_light": False, "siren": False, "mic": True,
-        "speaker": True, "doorbell": False, "ai_on_camera": False,
-        "backchannel": True, "ptz": True, "night_vision": True,
+        "speaker": False, "doorbell": False, "ai_on_camera": False,
+        "backchannel": False, "ptz": True, "night_vision": True,
     },
     # IP4M-1056E: IR PLUS full-color night vision (the auto white LED driven by
     # the VideoInDayNight day/night mode — NOT an on-demand spotlight). No mic,
@@ -97,6 +96,31 @@ _UNKNOWN_MODEL_DEFAULTS: dict[str, bool] = {
     "speaker": False, "doorbell": False, "ai_on_camera": False,
     "backchannel": False, "ptz": False, "night_vision": True,
 }
+
+
+#: Models with two-way talk switched off whatever a probe finds. speaker and
+#: backchannel are PROBE keys, so the static map alone would not hold: the
+#: on-connect speaker probe (ONVIF GetAudioOutputs) stores speaker=True for a
+#: camera that has an audio output, and a stored value wins over the map.
+#: Every capability resolver ends with `apply_model_overrides`.
+NO_TALK_MODELS = frozenset({"IP4M-1041B"})
+
+
+def _model_key(model: str) -> str:
+    return (model or "").strip().upper().replace(" ", "")
+
+
+def talk_disabled(model: str) -> bool:
+    return _model_key(model) in NO_TALK_MODELS
+
+
+def apply_model_overrides(model: str, caps: dict[str, bool]) -> dict[str, bool]:
+    """Pin what a model must never offer, after every merge. Mutates and
+    returns `caps`."""
+    if talk_disabled(model):
+        caps["speaker"] = False
+        caps["backchannel"] = False
+    return caps
 
 
 def static_capabilities(model: str) -> dict[str, bool]:
@@ -166,4 +190,4 @@ def merge_capabilities(model: str, probed: dict[str, Any]) -> dict[str, bool]:
     for key in CAPABILITY_KEYS:
         if key in probed and isinstance(probed[key], bool):
             caps[key] = probed[key]
-    return caps
+    return apply_model_overrides(model, caps)

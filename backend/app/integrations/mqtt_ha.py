@@ -40,7 +40,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from ..amcrest.features import CAPABILITY_KEYS, static_capabilities
+from ..amcrest.features import CAPABILITY_KEYS, apply_model_overrides, static_capabilities
 
 log = logging.getLogger(__name__)
 
@@ -184,7 +184,7 @@ def _caps_of(cam: dict[str, Any]) -> dict[str, bool]:
     for key in CAPABILITY_KEYS:
         if key in stored and isinstance(stored[key], bool):
             caps[key] = stored[key]
-    return caps
+    return apply_model_overrides(cam.get("model") or "", caps)
 
 
 def _bridge_device(base: str) -> dict[str, Any]:

@@ -20,6 +20,7 @@ from ..amcrest.client import (
 from ..amcrest.features import (
     CAPABILITY_KEYS,
     PROBE_KEYS,
+    apply_model_overrides,
     merge_capabilities,
     probe_capabilities,
     static_capabilities,
@@ -428,7 +429,7 @@ def _caps_of(cam: dict[str, Any]) -> dict[str, bool]:
     # stored speaker=False, so never let that hide two-way talk.
     if caps.get("backchannel"):
         caps["speaker"] = True
-    return caps
+    return apply_model_overrides(cam["model"], caps)
 
 
 def _camera_response(

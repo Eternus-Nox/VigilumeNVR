@@ -40,7 +40,9 @@ import contextlib
 import logging
 from typing import Any, Awaitable, Callable, Optional, TYPE_CHECKING
 
-from .features import CAPABILITY_KEYS, static_capabilities
+from .features import (
+    CAPABILITY_KEYS, apply_model_overrides, static_capabilities, talk_disabled,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..db import Database
@@ -82,7 +84,7 @@ def effective_capabilities(cam: dict[str, Any]) -> dict[str, bool]:
         val = stored.get(key)
         if isinstance(val, bool):
             caps[key] = val
-    return caps
+    return apply_model_overrides(cam.get("model") or "", caps)
 
 
 class SpeakerProbeError(Exception):
@@ -236,8 +238,16 @@ class SpeakerProbeManager:
             # backchannel implies speaker: a backchannel-talk camera (AD410) has
             # a speaker by definition — pin it True without an ONVIF round-trip
             # and keep the two flags consistent.
-            if caps.get("backchannel"):
-                desired: Optional[bool] = True
+            current = caps.get("speaker")
+            if talk_disabled(cam.get("model") or ""):
+                # Talk is off for this model whatever the hardware has: no
+                # ONVIF round-trip, and a stale stored True is cleared. The
+                # override already hides it from `caps`, so compare against
+                # what is actually stored.
+                desired: Optional[bool] = False
+                current = (cam.get("capabilities") or {}).get("speaker")
+            elif caps.get("backchannel"):
+                desired = True
             else:
                 desired = await self._probe(cam)
             if desired is None:
@@ -245,7 +255,7 @@ class SpeakerProbeManager:
                 # value and DO NOT mark done, so a later reachable transition
                 # retries. Non-fatal.
                 return
-            if desired != caps.get("speaker"):
+            if desired != current:
                 updated = await self._db.set_camera_capability(name, "speaker", desired)
                 if updated:
                     log.info(

@@ -1975,14 +1975,25 @@ these wholesale when set.)
 | White light LED   | ✅ (spotlight via `Lighting_V2`) | ✅ (spotlight via `Lighting_V2`) | ❌ (status LED only) | ❌ | ❌ | ❌ (auto white LED via `night_vision` day/night, not an on-demand spotlight) |
 | Siren             | ❌              | ❌             | ✅ (generated alarm tone via `audio.cgi` `postAudio`; 501 if firmware rejects) | ❌ | ❌ | ❌ |
 | Microphone (audio in RTSP) | ✅     | ✅             | ✅    | ✅        | ✅         | ❌         |
-| Speaker (two-way) | ❌              | ❌             | ✅    | ✅ (via `backchannel`) | ✅ (via `backchannel`) | ❌ |
+| Speaker (two-way) | ❌              | ❌             | ✅    | ✅ (via `backchannel`) | ❌ (talk switched off — `NO_TALK_MODELS`) | ❌ |
 | Doorbell button   | ❌              | ❌             | ✅    | ❌        | ❌         | ❌         |
 | On-camera AI      | ✅ (unused — Vigilume detects) | ✅ (unused) | ✅ (unused) | ❌ | ❌ | ❌ |
-| `backchannel` (RTSP two-way talk) | ❌ | ❌ | ✅ | ✅ (codec pinned G.711A) | ✅ (codec pinned G.711A) | ❌ |
+| `backchannel` (RTSP two-way talk) | ❌ | ❌ | ✅ | ✅ (codec pinned G.711A) | ❌ | ❌ |
 | `ptz` (pan/tilt + 3 presets) | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ |
 | `night_vision` (full-colour) | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 
 (`ptz` gates `POST /api/cameras/{name}/ptz`; `night_vision` gates the `night_vision_mode` settings field. `backchannel`-capable cameras route talk to the RTSP audio backchannel rather than the `audio.cgi` `postAudio` CGI.)
+
+**Talk switched off per model (`features.NO_TALK_MODELS`).** Two-way talk is off for
+the IP4M-1041B at the operator's request; its microphone (live audio) and PTZ stay.
+`speaker` and `backchannel` are probe keys, so the static map alone would not hold —
+the on-connect speaker probe (ONVIF `GetAudioOutputs`) would find the dome's audio
+output and store `speaker: true`, and a stored value wins over the map. So every
+capability resolver (`routers/cameras._caps_of`, `integrations/mqtt_ha._caps_of`,
+`speaker_probe.effective_capabilities`, `features.merge_capabilities`) ends with
+`apply_model_overrides`, which pins both false; the speaker probe skips ONVIF for
+these models and clears a stale stored `true`. The talk WebSocket refuses them
+(no `speaker`), and both apps hide the mic button, which they gate on `speaker`.
 
 Backend should ALSO probe the device (`magicBox.cgi?action=getDeviceType`, Lighting config presence)
 at registration and merge probed capabilities over this static map, so future models work.

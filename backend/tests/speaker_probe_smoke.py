@@ -75,6 +75,10 @@ UNKNOWN_MIC = {
     "name": "gate", "friendly_name": "Gate", "ip": "10.0.0.50",
     "username": "admin", "password": "pw", "model": "unknown",
 }
+DOME_1041B = {
+    "name": "lounge", "friendly_name": "Lounge", "ip": "10.0.0.52",
+    "username": "admin", "password": "pw", "model": "IP4M-1041B",
+}
 NOCREDS = {
     "name": "guest", "friendly_name": "Guest", "ip": "10.0.0.51",
     "username": "", "password": "", "model": "unknown",
@@ -168,6 +172,47 @@ async def backchannel_implies_speaker() -> None:
             check({"type": "cameras_changed"} in ws.messages,
                   "cameras_changed broadcast on a speaker change")
             check(mgr._done.get("door") is not None, "AD410 marked done")
+            await mgr.stop_all()
+        finally:
+            await db.close()
+
+
+async def talk_off_for_1041b() -> None:
+    """Two-way talk is switched off for the IP4M-1041B at the operator's
+    request. speaker is a PROBE key, so the model map alone would not hold:
+    the ONVIF probe would find the dome's audio output and store True."""
+    print("\nIP4M-1041B: talk off whatever the probe finds")
+    stale = {**DOME_1041B, "capabilities": {
+        **static_capabilities("IP4M-1041B"), "speaker": True, "backchannel": True}}
+    caps = effective_capabilities(stale)
+    check(caps["speaker"] is False and caps["backchannel"] is False,
+          "a stored speaker/backchannel=true does not bring talk back")
+    check(caps["mic"] is True and caps["ptz"] is True,
+          "live audio (the camera's mic) and PTZ stay")
+    from app.routers.cameras import _caps_of
+    from app.integrations.mqtt_ha import _caps_of as mqtt_caps_of
+    check(not _caps_of(stale)["speaker"] and not _caps_of(stale)["backchannel"],
+          "the camera API reports no talk (so neither app shows the mic button)")
+    check(not mqtt_caps_of(stale)["speaker"], "and neither does Home Assistant")
+    check(_caps_of({**DOME_1041B, "model": "IP3M-941B", "capabilities": {}})["speaker"],
+          "the IP3M-941B keeps its talk")
+    with tempfile.TemporaryDirectory() as d:
+        db = Database(Path(d) / "t.db")
+        await db.connect()
+        try:
+            await _seed(db, [stale])
+            calls: list[str] = []
+
+            async def probe(cam: dict[str, Any]) -> Optional[bool]:
+                calls.append(cam["name"])
+                return True  # the dome does have an audio output
+
+            mgr = SpeakerProbeManager(db, FakeWS(), probe=probe)
+            await mgr.notify_reachable(await db.get_camera("lounge"))
+            await _drain(mgr)
+            check(calls == [], "the ONVIF probe is not consulted for it")
+            check(await _stored_speaker(db, "lounge") is False,
+                  "and a stale stored speaker=true is cleared")
             await mgr.stop_all()
         finally:
             await db.close()
@@ -357,6 +402,7 @@ def main() -> None:
     pullpoint_released()
     asyncio.run(db_targeted_update())
     asyncio.run(backchannel_implies_speaker())
+    asyncio.run(talk_off_for_1041b())
     asyncio.run(onvif_conclusive())
     asyncio.run(inconclusive_and_nonfatal())
     print(f"\nAll {PASS} speaker-probe checks passed.")
