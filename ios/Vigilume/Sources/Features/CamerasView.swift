@@ -18,6 +18,13 @@ struct CamerasView: View {
     @State private var errorMessage: String?
     @State private var isLoading = false
     @State private var hasLoaded = false
+    /// The grid is the screen in front: not covered by a pushed camera or
+    /// another tab. Tiles stop at once (no linger) when it is not.
+    @State private var gridOnScreen = true
+
+    private var tilesActive: Bool {
+        gridOnScreen && detailCamera == nil && fullscreenCamera == nil
+    }
 
     var body: some View {
         NavigationStack {
@@ -41,6 +48,8 @@ struct CamerasView: View {
                     cameraList
                 }
             }
+            .onAppear { gridOnScreen = true }
+            .onDisappear { gridOnScreen = false }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.bg)
             .navigationTitle("Cameras")
@@ -98,6 +107,7 @@ struct CamerasView: View {
                                 posterURL: session.api?.cameraSnapshotURL(camera.name),
                                 isOnline: isOnline(camera),
                                 viewportHeight: outer.size.height,
+                                isScreenActive: tilesActive,
                                 onTap: { detailCamera = camera }
                             )
                             // Long-press: OPTIONAL shortcuts only — the plain

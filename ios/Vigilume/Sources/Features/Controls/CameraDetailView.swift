@@ -306,6 +306,7 @@ struct CameraDetailView: View {
         // (LiveController.evaluateQuality). This used to open full-res
         // unconditionally — `preferHD` was stored but never consulted for the
         // WHEP attempt — which is why a weak link started with a long stall.
+        live.frameCacheKey = camera.name
         live.play(
             whepLow: api.liveSubStreamWHEPURL(camera: camera.name),
             whepHigh: api.liveStreamWHEPURL(camera: camera.name),
@@ -329,7 +330,8 @@ struct CameraDetailView: View {
                     LivePosterImage(
                         url: session.api?.cameraSnapshotURL(camera.name),
                         isPlaying: live.state == .playing,
-                        contentMode: .fill
+                        contentMode: .fill,
+                        cameraName: camera.name
                     )
                 }
 

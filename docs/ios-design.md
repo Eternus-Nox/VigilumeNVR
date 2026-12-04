@@ -201,16 +201,16 @@ never paints ends in a fresh attach (which falls back to HLS like any other).
 A grid tile restarts in place instead: make-before-break opens a second
 session and decoder beside the frozen one, which on a grid doubles exactly the
 load that can starve a tile in the first place.
+A main that freezes within `stallRetireWithin` (30 s) of being climbed to is
+not climbed again on that attach (the "SD (compat)" badge shows; its HD button
+retries). Cameras send frames at a fixed rate whatever the scene, so a still
+scene never trips this.
 
 **HLS is not a dead end.** A view on the HLS fallback that is not playing tries
 WebRTC again every `whepRetryInterval` (10 s), from the small rung. Before
 this, a view that missed its first 4.5 s — a camera restarting its encoder, a
 dozen tiles negotiating at once — fell to HLS, and if HLS could not start
 either it sat on the poster image for as long as it was open.
-A main that freezes within `stallRetireWithin` (30 s) of being climbed to is
-not climbed again on that attach (the "SD (compat)" badge shows; its HD button
-retries). Cameras send frames at a fixed rate whatever the scene, so a still
-scene never trips this.
 
 When a climb does prove hopeless the badge appears, and its **HD** button
 re-dials main directly, falling through to HLS if WebRTC still cannot carry it
@@ -218,6 +218,29 @@ re-dials main directly, falling through to HLS if WebRTC still cannot carry it
 decoder cannot. That fall-through is deliberately manual: HLS latency is far
 worse than WebRTC's, and a live security view should not silently trade
 seconds of delay for sharpness.
+
+#### 2.1.3 Grid tiles: never blank, and live before they scroll in
+
+Scrolling the grid used to show each tile black, then its picture, then video:
+a tile scrolled off screen tore its stream down, and on the way back its poster
+was an `AsyncImage`, which starts empty every time its view is recreated. Now:
+
+* **The last picture is kept** (`LiveFrameCache`, in memory). When any live
+  view stops or is suspended, `LiveController` keeps its last decoded WebRTC
+  frame (`WHEPPlayer.lastFrameImage`, from the hidden frame sink — a reference
+  to the newest frame, turned into an image only at stop). `LivePosterImage`
+  draws from the cache synchronously, so a tile coming back shows the frame it
+  left, and refreshes from `GET /api/cameras/{name}/snapshot.jpg` every 5 s
+  while it waits — replacing the picture only with a newer one, never with
+  nothing. The same picture opens the camera's own screen and fullscreen.
+* **No black flash on reveal.** `RTCMTLVideoView` is opaque and black until it
+  has drawn, and it is created the moment the poster is told to go. It now
+  stays at alpha 0 until its first frame size arrives (or 0.6 s).
+* **Live before it is on screen.** A tile starts within 0.6 viewport heights
+  of the visible area and keeps streaming 8 s after leaving it, so scrolling
+  back and forth never waits on a reconnect (the camera's next keyframe). A
+  covered grid (a camera opened, another tab) or a backgrounded app stops every
+  tile at once, so an opened camera is not competing with lingering tiles.
 
 ### 2.2 Proxy-path correctness (relative URIs — verified)
 

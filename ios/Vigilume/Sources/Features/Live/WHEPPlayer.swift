@@ -1,7 +1,9 @@
 import AVFoundation
 import Combine
+import CoreImage
 import Foundation
 import SwiftUI
+import UIKit
 import WebRTC
 
 /// One receive-only WebRTC peer connection that pulls a go2rtc stream over WHEP
@@ -228,6 +230,15 @@ final class WHEPPlayer: NSObject, ObservableObject {
         connectTask = Task { [weak self] in
             await self?.connect(url: url)
         }
+    }
+
+    /// The most recent decoded frame as an image, scaled to at most `maxWidth`
+    /// pixels wide — what a view leaves on screen when it stops (see
+    /// `LiveFrameCache`). nil before the first frame, after `stop()`, or for a
+    /// frame that is not a CVPixelBuffer (software decode). Call BEFORE `stop()`.
+    func lastFrameImage(maxWidth: CGFloat = 960) -> UIImage? {
+        guard let frame = frameSink?.lastFrame else { return nil }
+        return LiveFrameImage.image(from: frame, maxWidth: maxWidth)
     }
 
     /// Full teardown: cancel signaling, detach the sink, drop tracks, close PC.
@@ -537,18 +548,59 @@ extension WHEPPlayer: RTCPeerConnectionDelegate {
 private final class FrameSink: NSObject, RTCVideoRenderer {
     private let onFirstFrame: () -> Void
     private var fired = false
+    /// The newest frame, kept so a view that stops can leave its last picture
+    /// up instead of going blank. Only a reference: the decoder's pixel buffer
+    /// is retained until the next frame replaces it, nothing is copied.
+    private let lock = NSLock()
+    private var newest: RTCVideoFrame?
 
     init(onFirstFrame: @escaping () -> Void) {
         self.onFirstFrame = onFirstFrame
     }
 
+    var lastFrame: RTCVideoFrame? {
+        lock.lock()
+        defer { lock.unlock() }
+        return newest
+    }
+
     func setSize(_ size: CGSize) {}
 
     func renderFrame(_ frame: RTCVideoFrame?) {
-        guard frame != nil, !fired else { return }
+        guard let frame else { return }
+        lock.lock()
+        newest = frame
+        lock.unlock()
+        guard !fired else { return }
         fired = true
         let callback = onFirstFrame
         Task { @MainActor in callback() }
+    }
+}
+
+/// Decoded WebRTC frame -> UIImage, for `WHEPPlayer.lastFrameImage`.
+enum LiveFrameImage {
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    static func image(from frame: RTCVideoFrame, maxWidth: CGFloat) -> UIImage? {
+        // The hardware (VideoToolbox) decoder hands out CVPixelBuffers, which
+        // Core Image reads directly. A software-decoded I420 frame is skipped:
+        // the server's snapshot covers that case.
+        guard let buffer = frame.buffer as? RTCCVPixelBuffer else { return nil }
+        var image = CIImage(cvPixelBuffer: buffer.pixelBuffer)
+        switch frame.rotation.rawValue {
+        case 90: image = image.oriented(.right)
+        case 180: image = image.oriented(.down)
+        case 270: image = image.oriented(.left)
+        default: break
+        }
+        let width = image.extent.width
+        if width > maxWidth, width > 0 {
+            let scale = maxWidth / width
+            image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        guard let cg = context.createCGImage(image, from: image.extent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 
@@ -568,6 +620,15 @@ struct RTCVideoView: UIViewRepresentable {
         view.videoContentMode = contentMode
         view.clipsToBounds = true
         view.backgroundColor = .clear
+        // INVISIBLE UNTIL IT HAS DRAWN. The Metal layer is opaque and paints
+        // black until its first frame arrives — up to a frame interval after
+        // this view is created, which is the moment the poster underneath is
+        // told to go. That was a black flash on every tile that scrolled back
+        // into view. Revealed on the first frame size (the frame is drawn
+        // right after), with a timed fallback so it can never stay hidden.
+        view.alpha = 0
+        view.delegate = context.coordinator
+        context.coordinator.view = view
         return view
     }
 
@@ -578,6 +639,12 @@ struct RTCVideoView: UIViewRepresentable {
             coordinator.track?.remove(uiView)
             coordinator.track = track
             track?.add(uiView)
+            if track != nil, uiView.alpha == 0 {
+                Task { @MainActor [weak uiView] in
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    uiView?.alpha = 1
+                }
+            }
         }
     }
 
@@ -586,7 +653,23 @@ struct RTCVideoView: UIViewRepresentable {
         coordinator.track = nil
     }
 
-    final class Coordinator {
+    @MainActor
+    final class Coordinator: NSObject, RTCVideoViewDelegate {
         weak var track: RTCVideoTrack?
+        weak var view: RTCMTLVideoView?
+
+        /// Sent when the first frame's size is known; the frame itself is drawn
+        /// on the next display pass, so reveal just after it.
+        nonisolated func videoView(_ videoView: RTCVideoRenderer, didChangeVideoSize size: CGSize) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                self?.reveal()
+            }
+        }
+
+        private func reveal() {
+            guard let view, view.alpha == 0 else { return }
+            view.alpha = 1
+        }
     }
 }

@@ -69,7 +69,8 @@ struct SingleCameraView: View {
                     LivePosterImage(
                         url: session.api?.cameraSnapshotURL(camera.name),
                         isPlaying: model.state == .playing,
-                        contentMode: .fit
+                        contentMode: .fit,
+                        cameraName: camera.name
                     )
                     .ignoresSafeArea()
                 }
@@ -190,6 +191,7 @@ struct SingleCameraView: View {
         // link quality climb to main. Starting full-res on a weak link is what
         // produced the long black open; `preferHD` only ever reached the HLS
         // fallback leg, never the WebRTC attempt.
+        model.frameCacheKey = camera.name
         model.play(
             whepLow: whepURL,
             whepHigh: whepHighURL,

@@ -218,6 +218,12 @@ final class LiveController: ObservableObject {
     private static let whepRetryInterval: UInt64 = 10_000_000_000  // 10 s
     private var whepRetryTask: Task<Void, Never>?
 
+    /// The camera this view shows. When set, the last live frame is kept in
+    /// `LiveFrameCache` whenever the view stops or is suspended, so the next
+    /// view of that camera — this tile scrolling back, or the camera's own
+    /// screen — opens on the picture it left, not on a blank box.
+    var frameCacheKey: String?
+
     /// - Parameter allowsAudio: pass `false` for permanently-muted surfaces (the
     ///   grid tiles). It stops WHEP negotiating an audio track at all, which is
     ///   what keeps WebRTC from opening the audio unit — and therefore the MIC —
@@ -649,8 +655,16 @@ final class LiveController: ObservableObject {
         standby = nil
     }
 
+    /// Keep what is on screen now as this camera's still picture.
+    private func keepLastFrame() {
+        guard let key = frameCacheKey, mode == .whep, state == .playing,
+              let image = whep.lastFrameImage() else { return }
+        LiveFrameCache.shared.storeLiveFrame(image, for: key)
+    }
+
     /// Full detach: forget the source and tear both players down.
     func stop() {
+        keepLastFrame()
         currentKey = nil
         whepURL = nil
         whepLowURL = nil
@@ -676,6 +690,7 @@ final class LiveController: ObservableObject {
     /// App went inactive: drop both players (WebRTC can't run backgrounded) but
     /// remember the source for `resume()`.
     func suspend() {
+        keepLastFrame()
         cancelFallbackTimer()
         cancelWHEPRetry()
         cancelSwitch()

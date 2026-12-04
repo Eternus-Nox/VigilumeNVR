@@ -20,13 +20,21 @@ private struct TileVisiblePreferenceKey: PreferenceKey {
     }
 }
 
-/// One live dashboard tile: muted low-res substream (`<name>_sub`) via go2rtc
-/// HLS. It holds a live AVPlayer **only while the tile is actually inside the
-/// scroll viewport** — not merely instantiated by the LazyVStack. A tile that
-/// scrolls off screen (or a backgrounded app) tears the player fully down
-/// (stop → detach item, cancel watchdog/retry, drop the HLS session); it
-/// rebuilds a fresh player when it scrolls back on. So the streaming set is
-/// always exactly the visible set, never more.
+/// One live dashboard tile: muted low-res substream (`<name>_sub`), WebRTC
+/// first with HLS behind it. It streams while it is ON OR NEAR the viewport:
+///
+///   * it STARTS once it is within `prefetchBand` of a viewport height of the
+///     visible area, so a tile is usually already live when it scrolls in;
+///   * it STOPS `lingerSeconds` after it leaves that band (or the LazyVStack
+///     drops it), so scrolling back and forth never reconnects — a reconnect
+///     is the 0.3–2 s wait for the camera's next keyframe;
+///   * it stops AT ONCE when the grid is not the screen in front (a camera was
+///     opened, a sheet covers it) or the app leaves the foreground, so a
+///     camera opened from the grid is not competing with lingering tiles.
+///
+/// While not playing, the tile shows the camera's last picture
+/// (`LiveFrameCache`): the frame it left on screen when it stopped, or the
+/// server's cached frame — never a blank box.
 ///
 /// The substream is the tile's `primary`; the full-res `main` stream is passed
 /// as a `fallback` so a camera whose substream never produces a frame (the
@@ -49,7 +57,15 @@ struct CameraTileView: View {
     /// Height of the scroll viewport (from CamerasView) — the band a tile must
     /// intersect to count as visible. 0 until the parent has laid out.
     let viewportHeight: CGFloat
+    /// False while something covers the grid (a pushed camera screen, a
+    /// full-screen player): every tile stops at once, no linger.
+    var isScreenActive: Bool = true
     let onTap: () -> Void
+
+    /// How far beyond the viewport, as a fraction of its height, a tile starts.
+    private static let prefetchBand: CGFloat = 0.6
+    /// How long a tile keeps streaming after it leaves that band.
+    private static let lingerSeconds: Double = 8
 
     @Environment(\.scenePhase) private var scenePhase
     // allowsAudio: false — a grid tile is permanently muted, so it must not even
@@ -58,8 +74,11 @@ struct CameraTileView: View {
     // .playAndRecord session means that unit takes the MIC — so a grid of muted
     // tiles lit the mic indicator with nothing listening.
     @StateObject private var model = LiveController(autoUpgrade: false, allowsAudio: false)
-    /// Driven by the background GeometryReader: is this tile on screen right now?
+    /// Driven by the background GeometryReader: is this tile on screen, or
+    /// within `prefetchBand` of it, right now?
     @State private var isVisible = false
+    /// The pending stop after the tile left the band; cancelled if it returns.
+    @State private var lingerTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -75,7 +94,8 @@ struct CameraTileView: View {
                     LivePosterImage(
                         url: posterURL,
                         isPlaying: model.state == .playing,
-                        contentMode: .fill
+                        contentMode: .fill,
+                        cameraName: camera.name
                     )
                 }
 
@@ -133,7 +153,10 @@ struct CameraTileView: View {
         .onChange(of: isVisible) { _, _ in syncPlayback() }
         // onDisappear covers the case where the LazyVStack recycles the row
         // entirely (visibility preference may never fire a final `false`).
-        .onDisappear { model.stop() }
+        // Lingers like any other exit from the band; a covered grid or a
+        // backgrounded app stops at once through `syncPlayback` instead.
+        .onDisappear { scheduleStop() }
+        .onChange(of: isScreenActive) { _, _ in syncPlayback() }
         .onChange(of: camera.isPrivate) { _, _ in syncPlayback() }
         .onChange(of: isOnline) { _, _ in syncPlayback() }
         .onChange(of: streamURL) { _, _ in syncPlayback() }
@@ -166,35 +189,65 @@ struct CameraTileView: View {
         )
     }
 
-    /// A tile is visible when any part of its frame lies inside the viewport
-    /// band (0…viewportHeight) in the ScrollView's coordinate space.
+    /// A tile counts as visible when any part of its frame lies inside the
+    /// viewport widened by `prefetchBand` of its height above and below, in
+    /// the ScrollView's coordinate space.
     private func isProxyVisible(_ proxy: GeometryProxy) -> Bool {
         guard viewportHeight > 0 else { return false }
         let frame = proxy.frame(in: .named(LiveVisibility.coordinateSpace))
-        return frame.maxY > 0 && frame.minY < viewportHeight
+        let margin = viewportHeight * Self.prefetchBand
+        return frame.maxY > -margin && frame.minY < viewportHeight + margin
     }
 
     /// Single source of truth for whether this tile should be streaming right
-    /// now: on screen, online, foreground, and with a URL. Anything else tears
-    /// the player fully down (grid tiles are cheap to rebuild — no `suspend`).
+    /// now: near the viewport, online, foreground, grid in front, and with a
+    /// URL. Leaving the band lingers; anything else tears the player down at
+    /// once (grid tiles are cheap to rebuild — no `suspend`).
     private func syncPlayback() {
         // `isPrivate` first: the backend already refuses to serve a private
         // camera's stream, so attempting playback would only produce a
         // connection-failure overlay that reads as "broken" instead of
         // "deliberately off". Bailing here is cosmetic, not the enforcement —
         // privacy is enforced server-side and never trusts this client.
-        guard !camera.isPrivate, scenePhase == .active, isVisible, isOnline,
+        guard !camera.isPrivate, scenePhase == .active, isScreenActive, isOnline,
               let streamURL
         else {
+            cancelScheduledStop()
             model.stop()
             return
         }
+        // Left the band: keep streaming for a while, in case it comes back.
+        guard isVisible else {
+            scheduleStop()
+            return
+        }
+        cancelScheduledStop()
+        model.frameCacheKey = camera.name
         // WHEP sub first (sub-second); HLS sub as fallback; the main HLS stream
         // rescues tiles with no usable substream.
         // whepHigh: nil — a grid tile stays on the substream for good. Twelve
         // full-res WebRTC sessions is exactly the bandwidth/battery cliff the
         // sub rung exists to avoid.
         model.play(whepLow: whepURL, whepHigh: nil, primary: streamURL, fallback: fallbackURL)
+    }
+
+    /// Stop after `lingerSeconds` unless the tile comes back first. Only one
+    /// pending stop at a time; the controller is retained until it runs, so a
+    /// row the LazyVStack drops still releases its session.
+    private func scheduleStop() {
+        guard lingerTask == nil else { return }
+        let model = model
+        lingerTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(Self.lingerSeconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            model.stop()
+            lingerTask = nil
+        }
+    }
+
+    private func cancelScheduledStop() {
+        lingerTask?.cancel()
+        lingerTask = nil
     }
 }
 
