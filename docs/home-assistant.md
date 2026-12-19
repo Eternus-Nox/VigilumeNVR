@@ -99,6 +99,44 @@ retained, so HA restores the last known state after an HA or broker restart. The
 Last-Will means HA marks all Vigilume entities *unavailable* if Vigilume crashes or
 loses the broker.
 
+## Live video in Home Assistant
+
+The MQTT entities above have no video: Home Assistant's MQTT camera is still images
+only. Live video comes from go2rtc's **RTSP restream**, which the stack already
+publishes on port **8554**, added in Home Assistant as one **Generic Camera** per
+camera:
+
+```
+rtsp://<vigilume-lan-ip>:8554/<camera>        full quality (the recorded stream)
+rtsp://<vigilume-lan-ip>:8554/<camera>_sub    low-res substream (lighter dashboards)
+```
+
+`<camera>` is the camera's internal name, which can differ from its display name
+(a camera shown as "Anthonys Bedroom" can be `anthony_bedroom`). **Settings →
+Integrations → Live view in Home Assistant** lists every camera's exact addresses
+with the server's LAN address filled in, and a Copy button for each.
+
+In Home Assistant: **Settings → Devices & services → Add integration → Generic
+Camera**. Paste the address into **Stream source URL**, leave **Still image URL**
+empty (Home Assistant takes the picture from the stream), set **RTSP transport
+protocol** to **TCP**, confirm the preview and name it. Home Assistant 2024.11 and
+later plays it over WebRTC through its own built-in go2rtc, so it is near real time.
+
+Why through Vigilume rather than straight from the camera: Home Assistant becomes
+one more consumer of the session go2rtc already holds, so the camera is not asked
+for another stream. That matters most for the AD410 doorbell, whose two-way talk
+needs a free session (its `_sub` is its main stream, for the same reason).
+
+- A camera in **Privacy Mode** has no stream until it leaves it, so Home Assistant
+  shows it unavailable meanwhile.
+- The restream needs **no password**, like the rest of port 8554: anything on the
+  LAN can open it. Keep 8554 off the internet.
+- The address comes from `VIGILUME_RTSP_HOST` if set, else the same LAN address
+  WebRTC uses (`VIGILUME_WEBRTC_HOST`, a Public URL IP, or the address learned from
+  a LAN client), else the address the settings page was opened on.
+  `VIGILUME_RTSP_PORT` changes the port shown, for a stack that publishes 8554
+  elsewhere.
+
 ## Notes & limits
 
 - **Resilience:** a down/unreachable broker never crashes Vigilume — the publisher

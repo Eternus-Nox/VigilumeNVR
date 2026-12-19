@@ -1956,6 +1956,16 @@ via `settings.mqtt` (above). Full operator guide: [home-assistant.md](home-assis
   (same validation as PUT) to test before saving. Returns `{ok, detail}` (connected /
   authentication failed / unreachable). Never mutates state; the live publisher is
   untouched.
+- **Live video for Home Assistant:** `GET /api/integrations/home-assistant/streams`
+  (admin-only) → `{host, host_source, port, cameras: [{name, friendly_name, main_url,
+  sub_url, doorbell, private}]}` — each camera's address on go2rtc's RTSP restream
+  (`rtsp://{host}:{port}/{name}` and `.../{name}_sub`), to add in Home Assistant as a
+  Generic Camera; HA's MQTT camera is still images only. `host` is
+  `VIGILUME_RTSP_HOST`, else the WebRTC host derivation (`native/streams._derive_host`),
+  else the request's host when it is a private IP; `null` (and null URLs) when none is
+  known — never invented. `port` is 8554 unless `VIGILUME_RTSP_PORT` says otherwise.
+  `private` cameras have no stream while in Privacy Mode. Web: Settings → Integrations
+  → Live view in Home Assistant.
 
 ## Amcrest RTSP URLs
 

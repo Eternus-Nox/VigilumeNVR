@@ -173,6 +173,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     terms: ['mqtt', 'home assistant', 'hass', 'broker', 'discovery',
             'automation', 'integration'],
   },
+  {
+    tab: 'integrations', card: 'Live view in Home Assistant', admin: true,
+    label: 'RTSP addresses to watch the cameras live in Home Assistant',
+    terms: ['rtsp', 'home assistant', 'hass', 'live', 'stream', 'generic camera',
+            'camera entity', 'vlc', 'url', 'restream', 'go2rtc'],
+  },
 
   // ---- System ----------------------------------------------------------
   {

@@ -18,11 +18,18 @@ POST /api/integrations/archive/run    — run a pass NOW rather than waiting for
 the configured hour. Same code path as the scheduled run, so a green result
 here is real evidence the remote works, not a separate "test" that proves
 something adjacent.
+
+GET  /api/integrations/home-assistant/streams — every camera's RTSP addresses
+on go2rtc's restream (main and low-res), with this server's LAN address filled
+in, for adding the cameras to Home Assistant as Generic Camera entities. The
+MQTT integration cannot carry video: HA's MQTT camera is still images only.
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 from typing import Any, Optional
+from urllib.parse import quote
 
 import html
 
@@ -31,8 +38,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+from .. import privacy
 from ..auth import require_admin
+from ..config import env_dual
 from ..integrations.mqtt_ha import test_connection
+from ..native import streams as stream_config
 from ..native import rclone_config, rclone_oauth
 from ..native.rclone_config import ConfigError
 from ..native.rclone_oauth import OAuthError
@@ -63,6 +73,68 @@ async def mqtt_test(request: Request, body: MqttTestRequest = MqttTestRequest())
     result = await test_connection(mqtt_cfg)
     log.info("MQTT test connection: ok=%s (%s)", result.get("ok"), result.get("detail"))
     return result
+
+
+#: go2rtc's RTSP listener (native/streams.build_config) and the host port
+#: docker-compose publishes it on. VIGILUME_RTSP_PORT overrides the published
+#: port for a stack that maps it elsewhere.
+RTSP_PORT = 8554
+
+
+def _rtsp_host(request: Request) -> tuple[Optional[str], Optional[str]]:
+    """(host, source) other devices on the LAN reach go2rtc's RTSP on.
+
+    VIGILUME_RTSP_HOST wins; then the same address the WebRTC candidate uses
+    (VIGILUME_WEBRTC_HOST, a PUBLIC_URL IP, the detected or learned LAN
+    address); then the host this request came in on, when it is a private IP
+    — the admin is looking at this page over the LAN, so that address works
+    for Home Assistant on the same LAN too. None when none is known."""
+    explicit = env_dual("RTSP_HOST").strip()
+    if explicit:
+        return explicit, "env"
+    host, source = stream_config._derive_host(request.app.state.settings.get())
+    if host:
+        return host, source
+    seen = (request.url.hostname or "").strip()
+    try:
+        if seen and ipaddress.ip_address(seen).is_private and not ipaddress.ip_address(seen).is_loopback:
+            return seen, "request"
+    except ValueError:
+        pass
+    return None, None
+
+
+@router.get("/home-assistant/streams")
+async def home_assistant_streams(request: Request) -> dict[str, Any]:
+    """RTSP addresses for adding the cameras to Home Assistant.
+
+    The restream is go2rtc's, so Home Assistant becomes one more consumer of
+    the session go2rtc already holds — the camera is not asked for another
+    stream (which matters most for the AD410 doorbell, whose talk channel
+    needs a free session). `sub_url` is the low-res substream; a doorbell's
+    is its main stream (native/streams.stream_sources). A camera in Privacy
+    Mode has no stream at all until it leaves it, so Home Assistant shows it
+    unavailable — reported here as `private`."""
+    host, source = _rtsp_host(request)
+    try:
+        port = int(env_dual("RTSP_PORT", str(RTSP_PORT)))
+    except ValueError:
+        port = RTSP_PORT
+    state = request.app.state
+    cams = await state.db.list_cameras()
+    out = []
+    for cam in sorted(cams, key=lambda c: (c.get("friendly_name") or c["name"]).lower()):
+        name = cam["name"]
+        base = f"rtsp://{host}:{port}/" if host else None
+        out.append({
+            "name": name,
+            "friendly_name": cam.get("friendly_name") or name,
+            "main_url": f"{base}{quote(name, safe='')}" if base else None,
+            "sub_url": f"{base}{quote(stream_config.sub_stream_name(name), safe='')}" if base else None,
+            "doorbell": stream_config.is_doorbell(cam),
+            "private": privacy.is_private(state, name),
+        })
+    return {"host": host, "host_source": source, "port": port, "cameras": out}
 
 
 def _archive(request: Request) -> Any:

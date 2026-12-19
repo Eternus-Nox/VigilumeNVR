@@ -26,6 +26,7 @@ import {
 } from '../../lib/api';
 import { useAdoptSaved, type TabProps } from '../Settings';
 import SettingsDisclosure from '../../components/SettingsDisclosure';
+import HomeAssistantLiveCard from '../../components/HomeAssistantLiveCard';
 
 const DEFAULT_MQTT: MqttSettings = {
   enabled: false,
@@ -490,6 +491,8 @@ export default function IntegrationsTab({ settings, onDraftChange, pending }: Ta
           {test.kind === 'error' && <span className="form-error">{test.message}</span>}
         </div>
       </SettingsDisclosure>
+
+      <HomeAssistantLiveCard />
 
       <SettingsDisclosure
         title="Cloud storage"

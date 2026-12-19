@@ -765,6 +765,27 @@ export interface SnapshotHealth {
   no_gain: string;
 }
 
+/** GET /api/integrations/home-assistant/streams */
+export interface HomeAssistantStreams {
+  /** The server's LAN address as other devices reach it; null when unknown. */
+  host: string | null;
+  /** "env" | "public_url" | "auto" | "observed" | "request" | null */
+  host_source: string | null;
+  port: number;
+  cameras: {
+    /** The go2rtc stream name — can differ from the display name. */
+    name: string;
+    friendly_name: string;
+    /** null when `host` is unknown. */
+    main_url: string | null;
+    sub_url: string | null;
+    /** A doorbell's low-res stream IS its main stream. */
+    doorbell: boolean;
+    /** In Privacy Mode: no stream at all until it is turned off. */
+    private: boolean;
+  }[];
+}
+
 export interface NvrEvent {
   id: number | string;
   camera: string;
@@ -2389,6 +2410,14 @@ export const api = {
 
   /** What the nightly cloud archive has done. */
   archiveStatus: () => request<ArchiveStatus>('/api/integrations/archive/status'),
+
+  /**
+   * Every camera's RTSP addresses on go2rtc's restream, for adding the cameras
+   * to Home Assistant as Generic Camera entities (HA's MQTT camera is still
+   * images only, so live video cannot come over MQTT). Admin only.
+   */
+  homeAssistantStreams: () =>
+    request<HomeAssistantStreams>('/api/integrations/home-assistant/streams'),
 
   /**
    * Run an archive pass NOW instead of waiting for the configured hour.

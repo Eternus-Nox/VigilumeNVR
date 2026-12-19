@@ -3783,3 +3783,39 @@ label > select {
   width: 6rem;
   flex: none;
 }
+
+/* --- Live view in Home Assistant (Settings → Integrations) ---------------- */
+
+.ha-live-steps {
+  margin: 0.5rem 0 0.75rem;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.3rem;
+}
+
+.ha-live-quality {
+  margin-top: 0.25rem;
+}
+
+.ha-live-list {
+  list-style: none;
+  margin: 0.75rem 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.ha-live-url {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.2rem;
+  min-width: 0;
+}
+
+.ha-live-url code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+}
